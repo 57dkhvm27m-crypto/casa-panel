@@ -134,10 +134,10 @@ public class MainActivity extends Activity {
         s.setSavePassword(false);
         s.setSaveFormData(false);
         s.setAllowFileAccess(false);
-        s.setUserAgentString(s.getUserAgentString() + " CasaPanel/1.5"); // así la página sabe que puede pedir la música
+        s.setUserAgentString(s.getUserAgentString() + " CasaPanel/1.6"); // así la página sabe que puede pedir la música
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                if (url.startsWith("casapanel:musica")) musica(url.substring(16));
+                if (url.startsWith("casapanel:musica")) elegirMusica(url.substring(16));
                 return !url.startsWith(direccion()); // no sale del panel
             }
             @Override public void onReceivedError(WebView v, int codigo, String texto, String url) {
@@ -163,6 +163,7 @@ public class MainActivity extends Activity {
         todo.addView(aviso, new FrameLayout.LayoutParams(-1, -1));
         setContentView(todo);
         cargar.run();
+        startService(new Intent(this, Musica.class));
     }
 
     private final Runnable actualizar = new Runnable() {
@@ -276,6 +277,23 @@ public class MainActivity extends Activity {
                         d.dismiss();
                     }
                 }).show();
+    }
+
+    private void elegirMusica(final String pagina) {
+        boolean suena = Musica.sonando;
+        String tema = Musica.tema;
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Música").setMessage(
+                suena ? "Está sonando desde el iPhone" + (tema.length() == 0 ? "." : ":\n" + tema)
+                : Musica.visible ? "Desde el iPhone: poné un tema, tocá el icono de AirPlay y elegí \"" + Musica.NOMBRE + "\"."
+                : "La tablet no está conectada al Wi-Fi.");
+        b.setNegativeButton("Cerrar", null);
+        if (suena) b.setPositiveButton("Cortar la música", new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int n) { Musica.cortar(); }
+        });
+        else b.setNeutralButton("Abrir YouTube acá (lento)", new DialogInterface.OnClickListener() {
+            @Override public void onClick(DialogInterface d, int n) { musica(pagina); }
+        });
+        b.show();
     }
 
     /** Abre YouTube en Firefox (YouTube Music no funciona en Android 4). Si ya se abrió hace poco, vuelve a esa pestaña sin cortar la música. */
