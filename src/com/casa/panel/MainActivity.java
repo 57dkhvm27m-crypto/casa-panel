@@ -2,6 +2,7 @@ package com.casa.panel;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -10,6 +11,7 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.net.ConnectivityManager;
+import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -28,6 +30,7 @@ import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /** Muestra el panel de la casa a pantalla completa con el motor web de Android. Sirve como pantalla de inicio. */
 public class MainActivity extends Activity {
@@ -36,6 +39,8 @@ public class MainActivity extends Activity {
 
     /** La pantalla se encendió con un golpecito y no con el botón. */
     static boolean porGolpe;
+    private static final String FIREFOX = "org.mozilla.firefox", MUSICA = "https://music.youtube.com/";
+    private static long musicaAbierta;
 
     private final Handler ui = new Handler();
     private Golpe golpe;
@@ -129,8 +134,10 @@ public class MainActivity extends Activity {
         s.setSavePassword(false);
         s.setSaveFormData(false);
         s.setAllowFileAccess(false);
+        s.setUserAgentString(s.getUserAgentString() + " CasaPanel/1.4"); // así la página sabe que puede pedir la música
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
+                if ("casapanel:musica".equals(url)) musica();
                 return !url.startsWith(direccion()); // no sale del panel
             }
             @Override public void onReceivedError(WebView v, int codigo, String texto, String url) {
@@ -269,6 +276,24 @@ public class MainActivity extends Activity {
                         d.dismiss();
                     }
                 }).show();
+    }
+
+    /** Abre YouTube Music en Firefox. Si ya se abrió hace poco, vuelve a esa pestaña sin cortar la música. */
+    private void musica() {
+        long hora = SystemClock.elapsedRealtime();
+        Intent volver = getPackageManager().getLaunchIntentForPackage(FIREFOX);
+        if (volver == null) {
+            Toast.makeText(this, "No encuentro Firefox en la tablet", Toast.LENGTH_LONG).show();
+            return;
+        }
+        boolean sigue = musicaAbierta > 0 && hora - musicaAbierta < 6 * 3600000L;
+        Intent i = sigue ? volver : new Intent(Intent.ACTION_VIEW, Uri.parse(MUSICA)).setPackage(FIREFOX);
+        try {
+            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (!sigue) musicaAbierta = hora;
+        } catch (ActivityNotFoundException e) {
+            Toast.makeText(this, "No se pudo abrir Firefox", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void otraApp() {
