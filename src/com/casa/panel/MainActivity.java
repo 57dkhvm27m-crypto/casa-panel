@@ -39,7 +39,7 @@ public class MainActivity extends Activity {
 
     /** La pantalla se encendió con un golpecito y no con el botón. */
     static boolean porGolpe;
-    private static final String FIREFOX = "org.mozilla.firefox", MUSICA = "https://music.youtube.com/";
+    private static final String FIREFOX = "org.mozilla.firefox", MUSICA = "https://m.youtube.com/";
     private static long musicaAbierta;
 
     private final Handler ui = new Handler();
@@ -134,10 +134,10 @@ public class MainActivity extends Activity {
         s.setSavePassword(false);
         s.setSaveFormData(false);
         s.setAllowFileAccess(false);
-        s.setUserAgentString(s.getUserAgentString() + " CasaPanel/1.4"); // así la página sabe que puede pedir la música
+        s.setUserAgentString(s.getUserAgentString() + " CasaPanel/1.5"); // así la página sabe que puede pedir la música
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                if ("casapanel:musica".equals(url)) musica();
+                if (url.startsWith("casapanel:musica")) musica(url.substring(16));
                 return !url.startsWith(direccion()); // no sale del panel
             }
             @Override public void onReceivedError(WebView v, int codigo, String texto, String url) {
@@ -278,8 +278,10 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
-    /** Abre YouTube Music en Firefox. Si ya se abrió hace poco, vuelve a esa pestaña sin cortar la música. */
-    private void musica() {
+    /** Abre YouTube en Firefox (YouTube Music no funciona en Android 4). Si ya se abrió hace poco, vuelve a esa pestaña sin cortar la música. */
+    private void musica(String pedida) {
+        // La página puede pedir otra dirección, pero solo de YouTube.
+        String pagina = pedida.matches("\\?https://(m|www|music)\\.youtube\\.com/.*") ? pedida.substring(1) : MUSICA;
         long hora = SystemClock.elapsedRealtime();
         Intent volver = getPackageManager().getLaunchIntentForPackage(FIREFOX);
         if (volver == null) {
@@ -287,7 +289,7 @@ public class MainActivity extends Activity {
             return;
         }
         boolean sigue = musicaAbierta > 0 && hora - musicaAbierta < 6 * 3600000L;
-        Intent i = sigue ? volver : new Intent(Intent.ACTION_VIEW, Uri.parse(MUSICA)).setPackage(FIREFOX);
+        Intent i = sigue ? volver : new Intent(Intent.ACTION_VIEW, Uri.parse(pagina)).setPackage(FIREFOX);
         try {
             startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             if (!sigue) musicaAbierta = hora;
