@@ -27,6 +27,10 @@ public class Musica extends Service implements Receptor.Salida {
     static final String NOMBRE = "Tablet";
     static volatile boolean visible, sonando;
     static volatile String tema = "";
+    static volatile boolean pausada;
+    /** Avisa a la pantalla que cambió algo. */
+    static Runnable alCambiar;
+    private String control;
     private static Musica viva;
 
     private final Handler ui = new Handler();
@@ -42,12 +46,40 @@ public class Musica extends Service implements Receptor.Salida {
     private boolean enchufada;
     private AudioTrack parlante;
     private float volumen = 1;
+    private volatile boolean esperando;
 
     /** Corta la música que llega del iPhone. */
     static void cortar() {
         final Musica m = viva;
         if (m != null && m.receptor != null) new Thread() { @Override public void run() { m.receptor.cortar(); } }.start();
     }
+
+    private static void avisar() {
+        Musica m = viva;
+        if (m != null) m.ui.post(new Runnable() { @Override public void run() { if (alCambiar != null) alCambiar.run(); } });
+    }
+
+    /** Orden para el iPhone desde los botones del panel. @param no se ejecuta si el iPhone no la aceptó */
+    static void orden(final String cual, final Runnable no) {
+        final Musica m = viva;
+        if (m == null || m.receptor == null) return;
+        new Thread() {
+            @Override public void run() {
+                boolean bien = false;
+                try {
+                    Anuncio a = m.anuncio;
+                    // Si recién se conectó, el control puede tardar un momento en aparecer.
+                    for (int i = 0; i < 10 && a != null && a.control() == 0; i++) Thread.sleep(200);
+                    bien = a != null && m.receptor.orden(cual, a.control());
+                } catch (Exception e) { /* se avisa abajo */ }
+                if (!bien) m.ui.post(no);
+            }
+        }.start();
+    }
+
+    private final Runnable callada = new Runnable() {
+        @Override public void run() { pausada = true; avisar(); }
+    };
 
     private final Runnable revisar = new Runnable() {
         @Override public void run() {
@@ -73,10 +105,13 @@ public class Musica extends Service implements Receptor.Salida {
                 try {
                     if (receptor == null) receptor = new Receptor(mac, Musica.this);
                     anuncio = new Anuncio(ip, receptor.puerto(), mac, NOMBRE);
+                    anuncio.buscar(control);
                     anuncio.start();
                 } catch (IOException e) { anuncio = null; }
             }
+            boolean antes = visible;
             visible = anuncio != null;
+            if (antes != visible) avisar();
             if (activa) ui.postDelayed(this, 10000);
         }
     };
@@ -163,7 +198,14 @@ public class Musica extends Service implements Receptor.Salida {
 
     @Override public void abrir(int muestras) { estado(true); }
 
+    @Override public void control(String id) {
+        control = id;
+        Anuncio a = anuncio;
+        if (a != null) a.buscar(id);
+    }
+
     @Override public void sonar(short[] pcm, int n) {
+        if (esperando) { esperando = false; ui.removeCallbacks(callada); if (pausada) { pausada = false; avisar(); } }
         int i = 0, vacias = 0;
         try {
             while (i < n && vacias < 3) {
@@ -176,6 +218,10 @@ public class Musica extends Service implements Receptor.Salida {
     }
 
     @Override public synchronized void vaciar() {
+        // Pasar de tema también vacía: solo es una pausa si no vuelve a sonar enseguida.
+        esperando = true;
+        ui.removeCallbacks(callada);
+        ui.postDelayed(callada, 2500);
         if (parlante == null) return;
         try { parlante.pause(); parlante.flush(); } catch (IllegalStateException e) { /* ya estaba cerrado */ }
     }
@@ -187,6 +233,7 @@ public class Musica extends Service implements Receptor.Salida {
 
     @Override public void tema(String titulo, String artista) {
         tema = artista.length() == 0 ? titulo : titulo + " - " + artista;
+        avisar();
     }
 
     @Override public void cerrar() {
@@ -195,6 +242,7 @@ public class Musica extends Service implements Receptor.Salida {
             parlante = null;
         }
         tema = "";
+        ui.removeCallbacks(callada);
         estado(false);
     }
 
@@ -204,6 +252,7 @@ public class Musica extends Service implements Receptor.Salida {
             @Override public void run() {
                 if (viva == null) return;
                 sonando = si;
+                pausada = false;
                 if (si) {
                     Notification n = new Notification.Builder(Musica.this).setSmallIcon(R.drawable.casa)
                             .setContentTitle("Música desde el iPhone").setContentText("Suena en la tablet").setOngoing(true)
@@ -212,6 +261,7 @@ public class Musica extends Service implements Receptor.Salida {
                     startForeground(1, n);
                 } else stopForeground(true);
                 revisar.run();
+                if (alCambiar != null) alCambiar.run();
             }
         });
     }

@@ -28,6 +28,7 @@ final class Receptor {
         void vaciar();                               // pausa o salto: tirar lo que falta sonar
         void volumen(float v);                       // de 0 a 1
         void tema(String titulo, String artista);
+        void control(String id);                     // hay un iPhone nuevo con control remoto (null: se fue)
         void cerrar();
     }
 
@@ -39,6 +40,8 @@ final class Receptor {
     private final ServerSocket puerta;
     private volatile boolean fin;
     private Sesion actual;
+    private volatile String remoto; // el permiso que da el iPhone para darle órdenes
+    private volatile InetAddress quien;
 
     Receptor(String mac, Salida salida) throws IOException {
         this.salida = salida;
@@ -98,6 +101,26 @@ final class Receptor {
 
     private static long ahora() { return System.nanoTime() / 1000000; }
 
+    /** Le da una orden al iPhone: playpause, nextitem o previtem. @return si la aceptó */
+    boolean orden(String cual, int puertoControl) {
+        String r = remoto;
+        InetAddress q = quien;
+        if (r == null || q == null || puertoControl == 0) return false;
+        Socket c = new Socket();
+        try {
+            c.connect(new java.net.InetSocketAddress(q, puertoControl), 3000);
+            c.setSoTimeout(3000);
+            c.getOutputStream().write(("GET /ctrl-int/1/" + cual + " HTTP/1.1\r\nHost: " + q.getHostAddress() + ":" + puertoControl
+                    + "\r\nActive-Remote: " + r + "\r\nConnection: close\r\n\r\n").getBytes("UTF-8"));
+            String l = renglon(new BufferedInputStream(c.getInputStream()));
+            return l != null && l.matches("HTTP/1\\.[01] 2.*");
+        } catch (IOException e) {
+            return false;
+        } finally {
+            try { c.close(); } catch (IOException e) { /* ya estaba cerrada */ }
+        }
+    }
+
     // ---- Pedidos del iPhone ----
 
     private void atender(Socket c) {
@@ -135,6 +158,9 @@ final class Receptor {
                     try {
                         s = new Sesion(new String(cuerpo, "UTF-8"), c);
                         cambiar(s);
+                        remoto = h.get("active-remote");
+                        quien = c.getInetAddress();
+                        salida.control(remoto == null ? null : h.get("dacp-id"));
                     } catch (Exception e) { estado = "415 Unsupported Media Type"; }
                 } else if (metodo.equals("SETUP") && s != null) {
                     r.append("Transport: ").append(s.preparar(h.get("transport"))).append("\r\nSession: 1\r\n");

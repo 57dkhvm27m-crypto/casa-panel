@@ -2,7 +2,6 @@ package com.casa.panel;
 
 import android.app.Activity;
 import android.app.AlertDialog;
-import android.content.ActivityNotFoundException;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.DialogInterface;
@@ -11,7 +10,6 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.graphics.Color;
 import android.net.ConnectivityManager;
-import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
@@ -39,8 +37,6 @@ public class MainActivity extends Activity {
 
     /** La pantalla se encendió con un golpecito y no con el botón. */
     static boolean porGolpe;
-    private static final String FIREFOX = "org.mozilla.firefox", MUSICA = "https://m.youtube.com/";
-    private static long musicaAbierta;
 
     private final Handler ui = new Handler();
     private Golpe golpe;
@@ -100,7 +96,7 @@ public class MainActivity extends Activity {
             boolean bien = !fallo && TITULO.equals(web.getTitle());
             aviso.setVisibility(bien ? View.GONE : View.VISIBLE);
             aviso.setText("Sin conexión con el panel.\nReintentando...");
-            if (!bien) ui.postDelayed(cargar, 5000);
+            if (bien) contar.run(); else ui.postDelayed(cargar, 5000);
         }
     };
 
@@ -134,10 +130,10 @@ public class MainActivity extends Activity {
         s.setSavePassword(false);
         s.setSaveFormData(false);
         s.setAllowFileAccess(false);
-        s.setUserAgentString(s.getUserAgentString() + " CasaPanel/1.6"); // así la página sabe que puede pedir la música
+        s.setUserAgentString(s.getUserAgentString() + " CasaPanel/1.7"); // así la página sabe que puede pedir la música
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView v, String url) {
-                if (url.startsWith("casapanel:musica")) elegirMusica(url.substring(16));
+                if (url.startsWith("casapanel:airplay?")) airplay(url.substring(18));
                 return !url.startsWith(direccion()); // no sale del panel
             }
             @Override public void onReceivedError(WebView v, int codigo, String texto, String url) {
@@ -182,6 +178,8 @@ public class MainActivity extends Activity {
         web.onResume();
         web.resumeTimers();
         if (abierta) despertar();
+        Musica.alCambiar = contar;
+        contar.run();
         abierta = true;
         ui.removeCallbacks(actualizar);
         ui.postDelayed(actualizar, 8000);
@@ -192,6 +190,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        Musica.alCambiar = null;
         unregisterReceiver(avisos);
         ui.removeCallbacks(actualizar);
         // Si se fue por otra aplicación, la pantalla sigue prendida y no hay nada que escuchar.
@@ -279,42 +278,34 @@ public class MainActivity extends Activity {
                 }).show();
     }
 
-    private void elegirMusica(final String pagina) {
-        boolean suena = Musica.sonando;
+    /** Los botones de AirPlay del panel. */
+    private void airplay(String que) {
+        if (Musica.sonando && (que.equals("playpause") || que.equals("nextitem") || que.equals("previtem"))) {
+            Musica.orden(que, new Runnable() {
+                @Override public void run() {
+                    Toast.makeText(MainActivity.this, "El iPhone no respondió a ese botón", Toast.LENGTH_LONG).show();
+                }
+            });
+            return;
+        }
         String tema = Musica.tema;
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Música").setMessage(
-                suena ? "Está sonando desde el iPhone" + (tema.length() == 0 ? "." : ":\n" + tema)
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("AirPlay").setNegativeButton("Cerrar", null).setMessage(
+                Musica.sonando ? "Conectado al iPhone" + (tema.length() == 0 ? "." : ":\n" + tema)
                 : Musica.visible ? "Desde el iPhone: poné un tema, tocá el icono de AirPlay y elegí \"" + Musica.NOMBRE + "\"."
                 : "La tablet no está conectada al Wi-Fi.");
-        b.setNegativeButton("Cerrar", null);
-        if (suena) b.setPositiveButton("Cortar la música", new DialogInterface.OnClickListener() {
+        if (Musica.sonando) b.setPositiveButton("Desconectar", new DialogInterface.OnClickListener() {
             @Override public void onClick(DialogInterface d, int n) { Musica.cortar(); }
-        });
-        else b.setNeutralButton("Abrir YouTube acá (lento)", new DialogInterface.OnClickListener() {
-            @Override public void onClick(DialogInterface d, int n) { musica(pagina); }
         });
         b.show();
     }
 
-    /** Abre YouTube en Firefox (YouTube Music no funciona en Android 4). Si ya se abrió hace poco, vuelve a esa pestaña sin cortar la música. */
-    private void musica(String pedida) {
-        // La página puede pedir otra dirección, pero solo de YouTube.
-        String pagina = pedida.matches("\\?https://(m|www|music)\\.youtube\\.com/.*") ? pedida.substring(1) : MUSICA;
-        long hora = SystemClock.elapsedRealtime();
-        Intent volver = getPackageManager().getLaunchIntentForPackage(FIREFOX);
-        if (volver == null) {
-            Toast.makeText(this, "No encuentro Firefox en la tablet", Toast.LENGTH_LONG).show();
-            return;
+    /** Le cuenta a la página qué está sonando. */
+    private final Runnable contar = new Runnable() {
+        @Override public void run() {
+            web.loadUrl("javascript:void(window.airplay&&airplay(" + (Musica.sonando ? Musica.pausada ? 2 : 1 : 0) + ","
+                    + org.json.JSONObject.quote(Musica.tema).replace("%", "%25").replace("\u2028", " ").replace("\u2029", " ") + "))");
         }
-        boolean sigue = musicaAbierta > 0 && hora - musicaAbierta < 6 * 3600000L;
-        Intent i = sigue ? volver : new Intent(Intent.ACTION_VIEW, Uri.parse(pagina)).setPackage(FIREFOX);
-        try {
-            startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            if (!sigue) musicaAbierta = hora;
-        } catch (ActivityNotFoundException e) {
-            Toast.makeText(this, "No se pudo abrir Firefox", Toast.LENGTH_LONG).show();
-        }
-    }
+    };
 
     private void otraApp() {
         Intent apps = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);

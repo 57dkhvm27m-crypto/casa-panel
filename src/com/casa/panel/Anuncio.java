@@ -20,6 +20,9 @@ final class Anuncio extends Thread {
     private final int puerto;
     private final String[] servicio, equipo;
     private volatile boolean fin;
+    // El control remoto del iPhone: se anuncia con un nombre propio y hay que averiguar en qué puerto atiende.
+    private volatile String control;
+    private volatile int puertoControl;
     private MulticastSocket red;
 
     Anuncio(InetAddress ip, int puerto, String mac, String nombre) throws IOException {
@@ -31,6 +34,15 @@ final class Anuncio extends Thread {
         grupo = InetAddress.getByAddress(new byte[]{(byte) 224, 0, 0, (byte) 251});
         setDaemon(true);
     }
+
+    /** Empieza a buscar el control remoto de este iPhone. @param id lo que mandó en DACP-ID, o null para dejar de buscar */
+    void buscar(String id) {
+        puertoControl = 0;
+        control = id == null ? null : "iTunes_Ctrl_" + id;
+    }
+
+    /** @return el puerto del control remoto, o 0 si todavía no apareció */
+    int control() { return puertoControl; }
 
     void terminar() {
         fin = true; // el hilo se despide y cierra solo
@@ -47,7 +59,7 @@ final class Anuncio extends Thread {
             red.joinGroup(new InetSocketAddress(grupo, 5353), placa);
             red.setSoTimeout(500);
             byte[] b = new byte[9000];
-            long inicio = ahora(), proximo = 0;
+            long proximo = 0, preguntar = 0;
             int veces = 0;
             while (!fin) {
                 if (ahora() >= proximo) {
@@ -55,9 +67,14 @@ final class Anuncio extends Thread {
                     mandar(todo(120), grupo, 5353);
                     proximo = ahora() + (++veces < 4 ? 1000 : 60000);
                 }
+                if (control != null && puertoControl == 0 && ahora() >= preguntar) {
+                    mandar(consulta(control), grupo, 5353);
+                    preguntar = ahora() + 1000;
+                }
                 DatagramPacket p = new DatagramPacket(b, b.length);
                 try { red.receive(p); } catch (SocketTimeoutException e) { continue; }
                 try {
+                    respuesta(b, p.getLength());
                     int r = pregunta(b, p.getLength());
                     if (r > 0) {
                         mandar(todo(120), grupo, 5353);
@@ -97,6 +114,33 @@ final class Anuncio extends Thread {
             if (si) r = Math.max(r, (clase & 0x8000) != 0 ? 2 : 1);
         }
         return r;
+    }
+
+    private static byte[] consulta(String nombre) throws IOException {
+        ByteArrayOutputStream o = new ByteArrayOutputStream();
+        o.write(new byte[]{0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0});
+        o.write(bytes(new String[]{nombre, "_dacp", "_tcp", "local"}));
+        dos(o, SRV); dos(o, 1);
+        o.write(bytes(new String[]{"_dacp", "_tcp", "local"}));
+        dos(o, PTR); dos(o, 1);
+        return o.toByteArray();
+    }
+
+    /** Busca en lo que contestan otros equipos el puerto del control remoto. */
+    private void respuesta(byte[] b, int n) {
+        String c = control;
+        if (c == null || n < 12 || (b[2] & 0x80) == 0) return;
+        String busco = junto(new String[]{c, "_dacp", "_tcp", "local"});
+        int i = 12;
+        for (int q = u16(b, 4); q > 0 && i < n; q--) i = nombre(b, n, i, new StringBuilder()) + 4;
+        for (int r = u16(b, 6) + u16(b, 8) + u16(b, 10); r > 0 && i + 10 < n; r--) {
+            StringBuilder s = new StringBuilder();
+            i = nombre(b, n, i, s);
+            int tipo = u16(b, i), vida = u16(b, i + 4) << 16 | u16(b, i + 6), l = u16(b, i + 8);
+            i += 10;
+            if (tipo == SRV && l >= 7 && vida != 0 && s.toString().equalsIgnoreCase(busco)) puertoControl = u16(b, i + 4);
+            i += l;
+        }
     }
 
     private static int u16(byte[] b, int i) { return (b[i] & 255) << 8 | b[i + 1] & 255; }
