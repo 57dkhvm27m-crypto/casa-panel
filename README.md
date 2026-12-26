@@ -5,6 +5,7 @@ Pantalla de inicio para una tablet con Android 4 que muestra un panel de Home As
 - Se suspende sola y muestra el panel al encender.
 - Se enciende con un golpecito: siempre si está enchufada, y hasta 10 minutos después del último uso con batería.
 - Recibe música del iPhone por AirPlay: aparece como «Tablet» con la pantalla prendida o enchufada.
+- El casillero AirPlay del panel pausa y cambia de tema en el iPhone.
 - Cinco toques en la esquina superior izquierda abren el menú.
 
 ## Actualizaciones
